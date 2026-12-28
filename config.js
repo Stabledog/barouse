@@ -1,5 +1,6 @@
 import { fetchConfigFromGitHub, pushConfigToGitHub } from "./github-sync.js";
 import { validateMetabrowseUrl } from "./veditor-launch.js";
+import { validateNotehubUrl } from "./notehub-launch.js";
 
 const STORAGE_KEY = "barouse_config";
 
@@ -38,6 +39,9 @@ export function validateConfig(config) {
   // Optional: where "Edit in veditor" opens files (see veditor-launch.js).
   const urlError = validateMetabrowseUrl(config.metabrowse_url);
   if (urlError) return { valid: false, error: urlError };
+  // Optional: where "Edit in notehub" opens issues (see notehub-launch.js).
+  const notehubError = validateNotehubUrl(config.notehub_url);
+  if (notehubError) return { valid: false, error: notehubError };
   return { valid: true };
 }
 

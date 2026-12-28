@@ -1,4 +1,5 @@
 import { blobPatternFor, editorUrlFor, validateMetabrowseUrl } from "./veditor-launch.js";
+import { issuePatternFor, notehubUrlFor, validateNotehubUrl } from "./notehub-launch.js";
 import { sidebarRequestKey } from "./editor-slot.js";
 
 chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
@@ -12,10 +13,25 @@ const VEDITOR_MENU = "veditor-edit";
 const VEDITOR_MENU_WINDOW = "veditor-edit-window";
 const VEDITOR_MENU_SIDEBAR = "veditor-edit-sidebar";
 
-async function getMetabrowseUrl() {
+const NOTEHUB_MENU = "notehub-edit";
+
+async function getConfig() {
   const { barouse_config: cfg } = await chrome.storage.local.get("barouse_config");
-  const url = cfg?.metabrowse_url;
+  return cfg;
+}
+
+async function getMetabrowseUrl() {
+  const url = (await getConfig())?.metabrowse_url;
   return url && !validateMetabrowseUrl(url) ? url : null;
+}
+
+// --- Edit in notehub (page context menu on GitHub issue pages) ---
+// Shown only while barouse_config.notehub_url is set; built alongside the
+// veditor menu below.
+
+async function getNotehubUrl() {
+  const url = (await getConfig())?.notehub_url;
+  return url && !validateNotehubUrl(url) ? url : null;
 }
 
 // contextMenus.create reports errors through runtime.lastError, not a rejection.
@@ -27,10 +43,17 @@ function createMenu(props) {
   });
 }
 
-async function buildVeditorMenu() {
-  // removeAll wipes every barouse menu item. The next menu added must be
-  // rebuilt here too (or this must remove only its own ids).
+async function buildMenus() {
+  // removeAll wipes every barouse menu item, so every menu is rebuilt here.
   await chrome.contextMenus.removeAll();
+  const notehubUrl = await getNotehubUrl();
+  if (notehubUrl) {
+    // contexts "all" for the same reason as the veditor menu below.
+    createMenu({
+      id: NOTEHUB_MENU, title: "Edit in notehub",
+      contexts: ["all"], documentUrlPatterns: [issuePatternFor(notehubUrl)],
+    });
+  }
   const metabrowseUrl = await getMetabrowseUrl();
   if (!metabrowseUrl) return;
   // Chrome reports "page" only when nothing more specific is under the pointer,
@@ -44,17 +67,17 @@ async function buildVeditorMenu() {
 }
 
 // One rebuild at a time: overlapping removeAll/create pairs collide on the ids.
-let veditorMenuBuild = Promise.resolve();
-function syncVeditorMenu() {
-  veditorMenuBuild = veditorMenuBuild.then(buildVeditorMenu).catch((err) => {
-    console.error("barouse: veditor menu build failed:", err);
+let menuBuild = Promise.resolve();
+function syncMenus() {
+  menuBuild = menuBuild.then(buildMenus).catch((err) => {
+    console.error("barouse: context menu build failed:", err);
   });
 }
 
-chrome.runtime.onInstalled.addListener(syncVeditorMenu);
-chrome.runtime.onStartup.addListener(syncVeditorMenu);
+chrome.runtime.onInstalled.addListener(syncMenus);
+chrome.runtime.onStartup.addListener(syncMenus);
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === "local" && changes.barouse_config) syncVeditorMenu();
+  if (area === "local" && changes.barouse_config) syncMenus();
 });
 
 chrome.contextMenus.onClicked.addListener((info, tab) => {
@@ -63,7 +86,28 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
   const fileUrl = info.frameUrl ?? info.pageUrl;
   if (info.menuItemId === VEDITOR_MENU_WINDOW) openInWindow(fileUrl);
   else if (info.menuItemId === VEDITOR_MENU_SIDEBAR) openInSidebar(fileUrl, tab);
+  else if (info.menuItemId === NOTEHUB_MENU) openIssueInNotehub(fileUrl);
 });
+
+async function openPopup(url, what) {
+  // A popup has one history entry, so metabrowse's :q can close it.
+  try {
+    await chrome.windows.create({ url, type: "popup", width: 1000, height: 800 });
+  } catch (err) {
+    console.error(`barouse: couldn't open the ${what} window:`, err);
+  }
+}
+
+async function openIssueInNotehub(issueUrl) {
+  const notehubUrl = await getNotehubUrl();
+  const url = notehubUrl && notehubUrlFor(issueUrl, notehubUrl);
+  if (!url) {
+    console.warn(`barouse: not a notehub issue page: ${issueUrl}`);
+    return;
+  }
+  // notehub's :q goes to its note list rather than closing the window.
+  await openPopup(url, "notehub");
+}
 
 async function openInWindow(fileUrl) {
   const metabrowseUrl = await getMetabrowseUrl();
@@ -72,12 +116,7 @@ async function openInWindow(fileUrl) {
     console.warn(`barouse: not an editable file page: ${fileUrl}`);
     return;
   }
-  // A popup has one history entry, so the editor's :q can close it.
-  try {
-    await chrome.windows.create({ url, type: "popup", width: 1000, height: 800 });
-  } catch (err) {
-    console.error("barouse: couldn't open the editor window:", err);
-  }
+  await openPopup(url, "editor");
 }
 
 // Runs in the click handler without awaiting anything first: sidePanel.open()

@@ -11,18 +11,29 @@
 
 // Returns an error string, or null if the value is usable. Absent, null and ""
 // all mean "off" (no menu); anything else must be an https URL.
-export function validateMetabrowseUrl(value) {
+// Shared with notehub_url (notehub-launch.js), so `key` names the config key.
+export function validateAppUrl(key, value) {
   if (value === undefined || value === null || value === "") return null;
-  if (typeof value !== "string") return "metabrowse_url must be a string";
+  if (typeof value !== "string") return `${key} must be a string`;
   let url;
-  try { url = new URL(value); } catch { return "metabrowse_url must be a URL"; }
-  if (url.protocol !== "https:") return "metabrowse_url must start with https://";
+  try { url = new URL(value); } catch { return `${key} must be a URL`; }
+  if (url.protocol !== "https:") return `${key} must start with https://`;
   return null;
 }
 
-export function blobHostFor(metabrowseUrl) {
-  const host = new URL(metabrowseUrl).host;
+export function validateMetabrowseUrl(value) {
+  return validateAppUrl("metabrowse_url", value);
+}
+
+// The GitHub host a Pages-hosted app talks to: the app URL's own host on GHES,
+// github.com for a *.github.io site.
+export function githubHostFor(appUrl) {
+  const host = new URL(appUrl).host;
   return host.endsWith(".github.io") ? "github.com" : host;
+}
+
+export function blobHostFor(metabrowseUrl) {
+  return githubHostFor(metabrowseUrl);
 }
 
 // For chrome.contextMenus documentUrlPatterns.
